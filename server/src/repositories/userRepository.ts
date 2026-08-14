@@ -2,10 +2,14 @@ import type { Pool } from 'pg';
 
 import { isUniqueViolation, UniqueViolationError } from './errors.js';
 
+// email y password_hash son nulos en las cuentas creadas desde WhatsApp, que
+// se identifican por teléfono. La restricción users_identidad_check garantiza
+// que al menos uno de email o phone esté presente en toda fila.
 export interface UserRow {
   id: number;
-  email: string;
-  password_hash: string;
+  email: string | null;
+  password_hash: string | null;
+  phone: string | null;
   name: string;
   created_at: string;
 }
@@ -38,6 +42,36 @@ export class UserRepository {
       throw new Error('No se pudo leer el usuario recién creado');
     }
     return user;
+  }
+
+  // Cuenta sin email ni contraseña: existe solo en WhatsApp. Puede cargar
+  // gastos y aparecer en los balances, pero no puede iniciar sesión en la web.
+  async createWithPhone(phone: string, name: string): Promise<UserRow> {
+    let rows: UserRow[];
+    try {
+      ({ rows } = await this.db.query<UserRow>(
+        'INSERT INTO users (phone, name) VALUES ($1, $2) RETURNING *',
+        [phone, name],
+      ));
+    } catch (error) {
+      // Dos mensajes del mismo número llegando a la vez: el índice único de
+      // phone desempata y el servicio decide qué hacer con el perdedor.
+      if (isUniqueViolation(error)) {
+        throw new UniqueViolationError(error.constraint, { cause: error });
+      }
+      throw error;
+    }
+
+    const user = rows[0];
+    if (!user) {
+      throw new Error('No se pudo leer el usuario recién creado');
+    }
+    return user;
+  }
+
+  async findByPhone(phone: string): Promise<UserRow | undefined> {
+    const { rows } = await this.db.query<UserRow>('SELECT * FROM users WHERE phone = $1', [phone]);
+    return rows[0];
   }
 
   async findByEmail(email: string): Promise<UserRow | undefined> {

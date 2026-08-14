@@ -16,6 +16,7 @@ const app = createApp({
   db: pool,
   jwtSecret: config.jwtSecret,
   clientDist: config.clientDist ? path.resolve(config.clientDist) : undefined,
+  serviceApiKey: config.serviceApiKey,
 });
 
 const server = app.listen(config.port, () => {

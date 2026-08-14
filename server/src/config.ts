@@ -20,4 +20,7 @@ export const config = {
   jwtSecret: required('JWT_SECRET'),
   // Opcional: ruta al build del cliente para servirlo desde Express (prod).
   clientDist: process.env.CLIENT_DIST,
+  // Opcional: clave compartida con el bot de WhatsApp. Sin ella, /api/service
+  // no se monta y la app funciona igual, solo sin bot.
+  serviceApiKey: process.env.SERVICE_API_KEY,
 };

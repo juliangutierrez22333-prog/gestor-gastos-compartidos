@@ -14,7 +14,7 @@ balance neto de cada miembro sugiriendo el mínimo número de pagos para saldar 
 | Backend       | Node.js + Express 5 + TypeScript                                  |
 | Base de datos | PostgreSQL (Neon o Supabase) vía `pg`, con migraciones propias   |
 | Autenticación | JWT + bcrypt, rate limiting en login                              |
-| Calidad       | 72 tests (Vitest + supertest), ESLint type-checked, CI en Actions |
+| Calidad       | 95 tests (Vitest + supertest), ESLint type-checked, CI en Actions |
 
 ## Puntos técnicos destacados
 
@@ -30,6 +30,9 @@ balance neto de cada miembro sugiriendo el mínimo número de pagos para saldar 
   síncrono y `pg` es asíncrono ([docs/DESIGN.md](docs/DESIGN.md) explica el costo real).
 - **Autorización pensada**: 404 (no 403) para recursos de grupos ajenos — no filtrar
   existencia; el emisor de un pago sale del token, nunca del body.
+- **API de servicio para el bot de WhatsApp** (repo aparte): clave compartida comparada en
+  tiempo constante, y un token acotado por usuario para que el bot use los mismos endpoints
+  que la web en lugar de tener un camino propio para guardar gastos.
 - **Migraciones append-only** escritas a mano, con transacciones y tabla de control.
 - Las decisiones técnicas y sus alternativas están documentadas en
   [docs/DESIGN.md](docs/DESIGN.md).
@@ -73,7 +76,7 @@ para que dos instancias que arranquen a la vez no choquen.
 El frontend en desarrollo usa el proxy de Vite hacia la API: un solo origen, sin CORS.
 
 ```bash
-npm run test         # 72 tests: API de punta a punta + unitarios de algoritmos
+npm run test         # 95 tests: API de punta a punta + unitarios de algoritmos
 npm run lint         # ESLint (reglas type-checked) en ambos workspaces
 npm run build        # compila server y client
 ```

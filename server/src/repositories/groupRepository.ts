@@ -10,7 +10,8 @@ export interface GroupRow {
 export interface GroupMemberRow {
   user_id: number;
   name: string;
-  email: string;
+  // Nulo si la persona se sumó desde WhatsApp y no tiene cuenta web.
+  email: string | null;
   joined_at: string;
 }
 
@@ -87,11 +88,17 @@ export class GroupRepository {
     return rows;
   }
 
+  // Idempotente: sumar a alguien que ya es miembro no hace nada en vez de
+  // reventar contra la clave primaria compuesta. Lo necesita el canje de
+  // códigos de invitación, donde reenviar el código es un caso esperable.
+  // El 409 de "ya es miembro" que devuelve la web sigue saliendo del chequeo
+  // explícito en GroupService, antes de llegar acá.
   async addMember(groupId: number, userId: number): Promise<void> {
-    await this.db.query('INSERT INTO group_members (group_id, user_id) VALUES ($1, $2)', [
-      groupId,
-      userId,
-    ]);
+    await this.db.query(
+      `INSERT INTO group_members (group_id, user_id) VALUES ($1, $2)
+       ON CONFLICT (group_id, user_id) DO NOTHING`,
+      [groupId, userId],
+    );
   }
 
   async removeMember(groupId: number, userId: number): Promise<void> {

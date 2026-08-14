@@ -14,7 +14,9 @@ export interface GroupSummary {
 export interface GroupMember {
   id: number;
   name: string;
-  email: string;
+  // Nulo para quienes se sumaron desde WhatsApp. El teléfono no se expone
+  // acá a propósito: sería filtrarle el número de cada uno al resto del grupo.
+  email: string | null;
   joinedAt: string;
 }
 

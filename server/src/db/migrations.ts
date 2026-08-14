@@ -102,6 +102,53 @@ const migrations: Migration[] = [
       CREATE INDEX idx_settlements_group ON settlements(group_id);
     `,
   },
+  {
+    id: 5,
+    name: 'identidad-por-telefono',
+    up: `
+      -- Hasta acá la identidad era el email y toda cuenta tenía contraseña.
+      -- El bot de WhatsApp suma personas que solo existen como número: Twilio
+      -- ya verificó que controlan ese teléfono, que es más de lo que la app
+      -- verifica hoy de un email. Pueden cargar gastos y aparecer en los
+      -- balances, pero no entran a la web porque no tienen credenciales.
+      ALTER TABLE users ALTER COLUMN email DROP NOT NULL;
+      ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL;
+      ALTER TABLE users ADD COLUMN phone text;
+
+      -- En Postgres los NULL no chocan entre sí en un índice único, así que
+      -- esto no impide que haya muchas cuentas sin teléfono.
+      CREATE UNIQUE INDEX idx_users_phone ON users (phone);
+
+      -- Una fila sin ningún identificador no sería alcanzable por nadie.
+      ALTER TABLE users ADD CONSTRAINT users_identidad_check
+        CHECK (email IS NOT NULL OR phone IS NOT NULL);
+
+      -- Si hay email hay login por web, y un login sin hash contra el que
+      -- comparar sería una cuenta imposible de usar.
+      ALTER TABLE users ADD CONSTRAINT users_password_check
+        CHECK (email IS NULL OR password_hash IS NOT NULL);
+    `,
+  },
+  {
+    id: 6,
+    name: 'create-invitations',
+    up: `
+      -- Códigos para sumarse a un grupo sin que alguien te agregue por email.
+      -- Son reutilizables hasta que vencen: la gente los comparte en el chat
+      -- del grupo, que es como se usan en la práctica. El control de quién
+      -- entra queda en el vencimiento, no en un solo uso.
+      CREATE TABLE invitations (
+        id integer PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+        group_id integer NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+        code text NOT NULL UNIQUE,
+        created_by integer NOT NULL REFERENCES users(id),
+        expires_at timestamptz NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now()
+      );
+
+      CREATE INDEX idx_invitations_group ON invitations(group_id);
+    `,
+  },
 ];
 
 export async function runMigrations(pool: Pool): Promise<void> {

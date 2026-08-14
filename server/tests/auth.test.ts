@@ -43,7 +43,7 @@ describe('POST /api/auth/register', () => {
     const body = res.body as AuthBody;
 
     expect(res.status).toBe(201);
-    expect(body.user).toEqual({ id: 1, email: ANA.email, name: ANA.name });
+    expect(body.user).toEqual({ id: 1, email: ANA.email, phone: null, name: ANA.name });
     expect(typeof body.token).toBe('string');
   });
 
@@ -161,7 +161,7 @@ describe('GET /api/auth/me', () => {
     const body = res.body as { user: AuthBody['user'] };
 
     expect(res.status).toBe(200);
-    expect(body.user).toEqual({ id: 1, email: ANA.email, name: ANA.name });
+    expect(body.user).toEqual({ id: 1, email: ANA.email, phone: null, name: ANA.name });
   });
 
   it('rechaza la petición sin token con 401', async () => {

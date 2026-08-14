@@ -5,9 +5,12 @@ import { ApiError } from '../errors.js';
 import { UniqueViolationError } from '../repositories/errors.js';
 import type { UserRepository, UserRow } from '../repositories/userRepository.js';
 
+// email es nulo en las cuentas creadas desde WhatsApp y phone lo es en las
+// creadas por la web. Nunca ambos: lo garantiza users_identidad_check.
 export interface PublicUser {
   id: number;
-  email: string;
+  email: string | null;
+  phone: string | null;
   name: string;
 }
 
@@ -28,7 +31,7 @@ const EMAIL_DUPLICADO = 'Ya existe una cuenta con ese email';
 
 // El hash nunca sale de esta capa: hacia afuera solo viaja PublicUser.
 function toPublicUser(user: UserRow): PublicUser {
-  return { id: user.id, email: user.email, name: user.name };
+  return { id: user.id, email: user.email, phone: user.phone, name: user.name };
 }
 
 export class AuthService {
@@ -63,8 +66,11 @@ export class AuthService {
 
   async login(input: { email: string; password: string }): Promise<AuthResult> {
     const user = await this.users.findByEmail(input.email);
+    // Una cuenta de solo teléfono no tiene hash contra el que comparar. No
+    // debería llegar acá (se busca por email y esas cuentas no lo tienen),
+    // pero el chequeo evita pasarle null a bcrypt si eso alguna vez cambia.
     const passwordOk =
-      user !== undefined && (await bcrypt.compare(input.password, user.password_hash));
+      user?.password_hash != null && (await bcrypt.compare(input.password, user.password_hash));
 
     // Mismo error para "email no existe" y "contraseña incorrecta":
     // distinguirlos permitiría enumerar qué emails están registrados.
@@ -80,6 +86,20 @@ export class AuthService {
       throw ApiError.unauthorized();
     }
     return toPublicUser(user);
+  }
+
+  // Emite un token para alguien ya identificado por otra vía. Hoy lo usa el
+  // bot de WhatsApp: Twilio verificó que la persona controla el número, el bot
+  // lo prueba con su clave de servicio, y con este token usa los endpoints
+  // normales de la API — los mismos que usa la web, con los mismos permisos.
+  //
+  // No valida credenciales, así que solo debe quedar detrás de requireServiceKey.
+  async issueTokenFor(userId: number): Promise<string> {
+    const user = await this.users.findById(userId);
+    if (!user) {
+      throw ApiError.notFound('El usuario no existe');
+    }
+    return this.signToken(user.id);
   }
 
   verifyToken(token: string): number {
