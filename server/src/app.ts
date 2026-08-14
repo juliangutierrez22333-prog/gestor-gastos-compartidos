@@ -1,7 +1,7 @@
 import path from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
 
 import express from 'express';
+import type { Pool } from 'pg';
 import { rateLimit } from 'express-rate-limit';
 import helmet from 'helmet';
 
@@ -19,7 +19,9 @@ import { ExpenseService } from './services/expenseService.js';
 import { GroupService } from './services/groupService.js';
 
 export interface AppDependencies {
-  db: DatabaseSync;
+  // El pool ya debe tener las migraciones aplicadas: createApp no las corre
+  // para no volverse async y poder seguir usándose directo con supertest.
+  db: Pool;
   jwtSecret: string;
   // Límite de intentos para register/login. false lo desactiva (tests que
   // necesitan muchos registros); por defecto 20 intentos cada 15 minutos.
@@ -30,8 +32,9 @@ export interface AppDependencies {
 }
 
 // La app recibe sus dependencias en lugar de crearlas (inyección de
-// dependencias): los tests le pasan una BD en memoria y un secreto propio,
-// y queda separada del listen() para usarla con supertest sin abrir puertos.
+// dependencias): los tests le pasan un pool contra un esquema aislado y un
+// secreto propio, y queda separada del listen() para usarla con supertest
+// sin abrir puertos.
 export function createApp({ db, jwtSecret, authRateLimit, clientDist }: AppDependencies): express.Express {
   const app = express();
 

@@ -37,8 +37,8 @@ export function createAuthController(auth: AuthService): AuthController {
       res.json(result);
     },
 
-    me: (req, res) => {
-      res.json({ user: auth.getProfile(authenticatedUserId(req)) });
+    me: async (req, res) => {
+      res.json({ user: await auth.getProfile(authenticatedUserId(req)) });
     },
   };
 }

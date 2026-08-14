@@ -44,11 +44,15 @@ export class BalanceService {
 
   // Los balances se calculan siempre desde los datos crudos (gastos, splits
   // y pagos): única fuente de verdad, nada que pueda quedar desincronizado.
-  getGroupBalances(groupId: number): GroupBalances {
-    const members = this.groups.listMembers(groupId);
-    const expenseRows = this.expenses.listByGroup(groupId);
-    const splitRows = this.expenses.listSplitsByGroup(groupId);
-    const settlementRows = this.settlements.listByGroup(groupId);
+  async getGroupBalances(groupId: number): Promise<GroupBalances> {
+    // Las cuatro consultas son independientes entre sí: en paralelo cuestan
+    // una ida y vuelta a la base en vez de cuatro encadenadas.
+    const [members, expenseRows, splitRows, settlementRows] = await Promise.all([
+      this.groups.listMembers(groupId),
+      this.expenses.listByGroup(groupId),
+      this.expenses.listSplitsByGroup(groupId),
+      this.settlements.listByGroup(groupId),
+    ]);
 
     const net = computeNetBalances({
       memberIds: members.map((m) => m.user_id),
@@ -61,12 +65,18 @@ export class BalanceService {
       })),
     });
 
+    // Un ex-miembro con movimientos históricos sigue apareciendo en los
+    // balances: su nombre se busca aparte porque ya no está en group_members.
+    // Van todos en una sola consulta — uno por usuario sería un N+1.
     const nameById = new Map(members.map((m) => [m.user_id, m.name]));
+    const missingIds = net.filter((b) => !nameById.has(b.userId)).map((b) => b.userId);
+    for (const user of await this.users.findByIds(missingIds)) {
+      nameById.set(user.id, user.name);
+    }
+
     const balances = net.map((b) => ({
       userId: b.userId,
-      // Un ex-miembro con movimientos históricos sigue apareciendo: su
-      // nombre se busca aparte porque ya no está en group_members.
-      name: nameById.get(b.userId) ?? this.users.findById(b.userId)?.name ?? 'Usuario desconocido',
+      name: nameById.get(b.userId) ?? 'Usuario desconocido',
       netCents: b.netCents,
     }));
 
@@ -75,21 +85,23 @@ export class BalanceService {
 
   // fromUser es siempre quien hace la petición: solo registrás pagos que
   // hiciste vos, nadie puede inventar pagos en nombre de otro.
-  createSettlement(
+  async createSettlement(
     groupId: number,
     fromUser: number,
     input: { toUser: number; amountCents: number },
-  ): Settlement {
+  ): Promise<Settlement> {
     if (input.toUser === fromUser) {
       throw ApiError.badRequest('No podés registrar un pago a vos mismo');
     }
-    if (!this.groups.isMember(groupId, input.toUser)) {
+    if (!(await this.groups.isMember(groupId, input.toUser))) {
       throw ApiError.badRequest('El destinatario debe ser miembro del grupo');
     }
-    return toSettlement(this.settlements.create(groupId, fromUser, input.toUser, input.amountCents));
+    return toSettlement(
+      await this.settlements.create(groupId, fromUser, input.toUser, input.amountCents),
+    );
   }
 
-  listSettlements(groupId: number): Settlement[] {
-    return this.settlements.listByGroup(groupId).map(toSettlement);
+  async listSettlements(groupId: number): Promise<Settlement[]> {
+    return (await this.settlements.listByGroup(groupId)).map(toSettlement);
   }
 }

@@ -161,3 +161,40 @@ de compilación (Python + build tools) cuando no hay prebuild para la versión d
 integrado ofrece la misma API síncrona de statements preparados, elimina la dependencia y
 habilita las foreign keys por defecto. El trade-off: es más reciente y tiene menos ecosistema
 alrededor, pero para este proyecto la superficie usada (prepare/run/get/all/exec) es idéntica.
+
+**Migración a PostgreSQL (supera la decisión anterior).** SQLite guarda la base en un archivo
+del disco local. En las plataformas de despliegue gratuitas ese disco es efímero: cada redeploy
+borraba todos los datos. La base pasó a PostgreSQL gestionado (Neon o Supabase), que es el
+motivo por el que el driver integrado dejó de servir.
+
+El costo real fue mayor que "cambiar la capa de repositorios". `node:sqlite` expone una API
+**síncrona** y `pg` es **asíncrono**, así que el cambio se propagó por todas las capas: los
+cuatro repositorios, los cinco servicios, los cuatro controladores y el middleware de membresía
+pasaron a `async`. Vale como corrección al README anterior: una arquitectura en capas aísla el
+*dialecto* de SQL, pero no aísla el *modelo de ejecución* del driver.
+
+Detalles que la traducción del esquema obligó a resolver:
+
+- `INTEGER PRIMARY KEY AUTOINCREMENT` → `integer GENERATED ALWAYS AS IDENTITY`, y el
+  `lastInsertRowid` seguido de un `SELECT` se reemplazó por `INSERT ... RETURNING *`.
+- `COLLATE NOCASE` no existe en Postgres. La unicidad case-insensitive del email pasó a un
+  índice único sobre `lower(email)`, y las búsquedas usan `lower()` para poder aprovecharlo.
+- `STRICT` se elimina: Postgres ya es estricto con los tipos.
+- Las marcas de tiempo pasaron a `timestamptz` y las fechas de gasto a `date`. Para no cambiar
+  el formato que la API venía exponiendo, `connection.ts` registra dos type parsers de `pg`:
+  las primeras se serializan como ISO 8601 en UTC y las segundas se dejan como el
+  `YYYY-MM-DD` crudo (convertirlas a `Date` las correría un día según el huso del servidor).
+- Las transacciones ahora toman un **cliente dedicado** del pool. Emitir `BEGIN` sobre el pool
+  sería un error silencioso: cada consulta puede salir por una conexión distinta, así que el
+  `INSERT` quedaría fuera de la transacción y el `ROLLBACK` no lo desharía.
+
+Las migraciones corren al arrancar, serializadas con `pg_advisory_lock` para que dos instancias
+solapadas durante un redeploy no intenten crear las mismas tablas a la vez. El lock se libera
+de forma explícita: `release()` devuelve la conexión al pool sin cerrarla, y un lock de sesión
+sin soltar dejaría bloqueadas para siempre las migraciones de cualquier otra instancia.
+
+**Aislamiento de los tests.** Postgres no tiene equivalente al `:memory:` de SQLite, que daba
+una base nueva y gratis por test. El reemplazo es un esquema por archivo de test: se crea al
+empezar, las migraciones arman las tablas adentro y se borra con `DROP SCHEMA ... CASCADE` al
+terminar. Entre test y test alcanza con `TRUNCATE ... RESTART IDENTITY CASCADE`, porque volver
+a correr las migraciones en cada uno serían cuatro transacciones de DDL contra una base remota.

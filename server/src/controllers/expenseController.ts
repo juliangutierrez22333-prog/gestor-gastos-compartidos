@@ -33,19 +33,19 @@ interface ExpenseController {
 
 export function createExpenseController(service: ExpenseService): ExpenseController {
   return {
-    create: (req, res) => {
+    create: async (req, res) => {
       const input = req.body as z.infer<typeof createExpenseSchema>;
-      const expense = service.createExpense(groupIdOf(req), input);
+      const expense = await service.createExpense(groupIdOf(req), input);
       res.status(201).json({ expense });
     },
 
-    list: (req, res) => {
-      res.json({ expenses: service.listExpenses(groupIdOf(req)) });
+    list: async (req, res) => {
+      res.json({ expenses: await service.listExpenses(groupIdOf(req)) });
     },
 
-    remove: (req, res) => {
+    remove: async (req, res) => {
       const expenseId = parseIdParam(req.params.expenseId, 'El id de gasto');
-      service.deleteExpense(groupIdOf(req), expenseId, authenticatedUserId(req));
+      await service.deleteExpense(groupIdOf(req), expenseId, authenticatedUserId(req));
       res.status(204).end();
     },
   };

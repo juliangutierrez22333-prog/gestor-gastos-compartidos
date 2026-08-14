@@ -13,8 +13,10 @@ build/
 *.sqlite
 
 # Variables de entorno (nunca commitear secretos)
-.env
-.env.local
+# Se ignora cualquier variante (.env.local, .env.bak, .env.production...)
+# salvo el ejemplo, que sí va al repo porque no lleva valores reales.
+.env*
+!.env.example
 
 # Cobertura de tests
 coverage/

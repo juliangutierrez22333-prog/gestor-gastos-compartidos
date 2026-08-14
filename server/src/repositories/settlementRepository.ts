@@ -1,4 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite';
+import type { Pool } from 'pg';
 
 export interface SettlementRow {
   id: number;
@@ -10,31 +10,40 @@ export interface SettlementRow {
 }
 
 export class SettlementRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: Pool) {}
 
-  create(groupId: number, fromUser: number, toUser: number, amountCents: number): SettlementRow {
-    const result = this.db
-      .prepare(
-        'INSERT INTO settlements (group_id, from_user, to_user, amount_cents) VALUES (?, ?, ?, ?)',
-      )
-      .run(groupId, fromUser, toUser, amountCents);
-
-    const settlement = this.findById(Number(result.lastInsertRowid));
+  async create(
+    groupId: number,
+    fromUser: number,
+    toUser: number,
+    amountCents: number,
+  ): Promise<SettlementRow> {
+    const { rows } = await this.db.query<SettlementRow>(
+      `INSERT INTO settlements (group_id, from_user, to_user, amount_cents)
+       VALUES ($1, $2, $3, $4)
+       RETURNING *`,
+      [groupId, fromUser, toUser, amountCents],
+    );
+    const settlement = rows[0];
     if (!settlement) {
       throw new Error('No se pudo leer el pago recién creado');
     }
     return settlement;
   }
 
-  findById(id: number): SettlementRow | undefined {
-    return this.db.prepare('SELECT * FROM settlements WHERE id = ?').get(id) as
-      | SettlementRow
-      | undefined;
+  async findById(id: number): Promise<SettlementRow | undefined> {
+    const { rows } = await this.db.query<SettlementRow>(
+      'SELECT * FROM settlements WHERE id = $1',
+      [id],
+    );
+    return rows[0];
   }
 
-  listByGroup(groupId: number): SettlementRow[] {
-    return this.db
-      .prepare('SELECT * FROM settlements WHERE group_id = ? ORDER BY created_at DESC, id DESC')
-      .all(groupId) as unknown as SettlementRow[];
+  async listByGroup(groupId: number): Promise<SettlementRow[]> {
+    const { rows } = await this.db.query<SettlementRow>(
+      'SELECT * FROM settlements WHERE group_id = $1 ORDER BY created_at DESC, id DESC',
+      [groupId],
+    );
+    return rows;
   }
 }

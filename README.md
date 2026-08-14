@@ -12,9 +12,9 @@ balance neto de cada miembro sugiriendo el mínimo número de pagos para saldar 
 | ------------- | ----------------------------------------------------------------- |
 | Frontend      | React 19 + TypeScript (Vite), React Router                        |
 | Backend       | Node.js + Express 5 + TypeScript                                  |
-| Base de datos | SQLite (`node:sqlite`, integrado en Node), migrable a PostgreSQL  |
+| Base de datos | PostgreSQL (Neon o Supabase) vía `pg`, con migraciones propias   |
 | Autenticación | JWT + bcrypt, rate limiting en login                              |
-| Calidad       | 79 tests (Vitest + supertest), ESLint type-checked, CI en Actions |
+| Calidad       | 72 tests (Vitest + supertest), ESLint type-checked, CI en Actions |
 
 ## Puntos técnicos destacados
 
@@ -25,7 +25,9 @@ balance neto de cada miembro sugiriendo el mínimo número de pagos para saldar 
   balance neto por miembro + greedy deudor/acreedor que garantiza ≤ N−1 transferencias.
   Verificado con tests de propiedad sobre 200 escenarios pseudoaleatorios reproducibles.
 - **Arquitectura en capas** (routes → controllers → services → repositories): la lógica de
-  negocio no conoce Express ni SQL, y migrar de SQLite a PostgreSQL toca una sola capa.
+  negocio no conoce Express ni SQL. El SQL quedó confinado a los repositorios, pero la
+  migración de SQLite a PostgreSQL igual atravesó todas las capas: el driver integrado era
+  síncrono y `pg` es asíncrono ([docs/DESIGN.md](docs/DESIGN.md) explica el costo real).
 - **Autorización pensada**: 404 (no 403) para recursos de grupos ajenos — no filtrar
   existencia; el emisor de un pago sale del token, nunca del body.
 - **Migraciones append-only** escritas a mano, con transacciones y tabla de control.
@@ -54,22 +56,31 @@ balance neto de cada miembro sugiriendo el mínimo número de pagos para saldar 
 
 ## Desarrollo
 
-Requiere Node.js >= 22.5 (usa el módulo `node:sqlite` integrado).
+Requiere Node.js >= 20.12 (usa `process.loadEnvFile()`) y una base PostgreSQL. Para
+desarrollo alcanza con un proyecto gratuito de [Neon](https://neon.tech) o
+[Supabase](https://supabase.com); también sirve un Postgres local.
 
 ```bash
 npm install
-cp server/.env.example server/.env   # y completar JWT_SECRET
+cp server/.env.example server/.env   # y completar DATABASE_URL y JWT_SECRET
 npm run dev          # API en http://localhost:3001
 npm run dev:client   # frontend en http://localhost:5173 (en otra terminal)
 ```
 
+Las migraciones se aplican solas al arrancar el servidor, protegidas con un lock consultivo
+para que dos instancias que arranquen a la vez no choquen.
+
 El frontend en desarrollo usa el proxy de Vite hacia la API: un solo origen, sin CORS.
 
 ```bash
-npm run test         # 79 tests: API de punta a punta + unitarios de algoritmos
+npm run test         # 72 tests: API de punta a punta + unitarios de algoritmos
 npm run lint         # ESLint (reglas type-checked) en ambos workspaces
 npm run build        # compila server y client
 ```
+
+Los tests necesitan `DATABASE_URL_TEST` apuntando a una base distinta de la de desarrollo:
+cada archivo de test crea su propio esquema, corre las migraciones adentro y lo borra al
+terminar, así que pueden correr en paralelo sin pisarse.
 
 ## Producción
 
