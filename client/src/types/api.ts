@@ -75,3 +75,11 @@ export interface Settlement {
   amountCents: number;
   createdAt: string;
 }
+
+// Código para sumarse a un grupo desde WhatsApp. Lo genera cualquier miembro
+// desde la web y se le pasa al bot cuando lo pide.
+export interface Invitation {
+  code: string;
+  groupId: number;
+  expiresAt: string;
+}

@@ -6,6 +6,7 @@ import * as groupsApi from '../../api/groups';
 import { useAuth } from '../auth/auth-context';
 import { BalancesSection } from '../balances/BalancesSection';
 import { ExpensesSection } from '../expenses/ExpensesSection';
+import { InvitationsSection } from './InvitationsSection';
 import type { GroupDetail } from '../../types/api';
 
 export function GroupDetailPage() {
@@ -126,6 +127,8 @@ export function GroupDetailPage() {
       </form>
 
       {error && <p className="error-message">{error}</p>}
+
+      <InvitationsSection groupId={groupId} />
 
       <ExpensesSection
         groupId={groupId}
