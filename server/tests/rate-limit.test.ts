@@ -1,13 +1,29 @@
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { createApp } from '../src/app.js';
-import { createDb } from '../src/db/connection.js';
+import { createTestDb, resetTables, type TestDb } from './helpers/testDb.js';
+
+let db: TestDb;
+
+beforeAll(async () => {
+  db = await createTestDb();
+});
+
+afterAll(async () => {
+  // Si beforeAll falló, db quedó sin asignar: sin el guard, el error de acá
+  // taparía el que explica la causa real.
+  await db?.close();
+});
+
+beforeEach(async () => {
+  await resetTables(db.pool);
+});
 
 describe('rate limiting en /api/auth', () => {
   it('responde 429 al superar el límite de intentos de login', async () => {
     const app = createApp({
-      db: createDb(':memory:'),
+      db: db.pool,
       jwtSecret: 'secreto-de-test',
       authRateLimit: { windowMs: 60_000, limit: 3 },
     });
@@ -24,7 +40,7 @@ describe('rate limiting en /api/auth', () => {
 
   it('no limita /me: la SPA lo consulta en cada carga', async () => {
     const app = createApp({
-      db: createDb(':memory:'),
+      db: db.pool,
       jwtSecret: 'secreto-de-test',
       authRateLimit: { windowMs: 60_000, limit: 2 },
     });

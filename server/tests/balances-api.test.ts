@@ -1,11 +1,11 @@
 import type express from 'express';
 import request from 'supertest';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { createApp } from '../src/app.js';
-import { createDb } from '../src/db/connection.js';
 import type { GroupBalances, Settlement } from '../src/services/balanceService.js';
 import type { GroupSummary } from '../src/services/groupService.js';
+import { createTestDb, resetTables, type TestDb } from './helpers/testDb.js';
 
 interface AuthBody {
   user: { id: number; email: string; name: string };
@@ -13,6 +13,7 @@ interface AuthBody {
 }
 
 let app: express.Express;
+let db: TestDb;
 let ana: { id: number; token: string };
 let beto: { id: number; token: string };
 let carla: { id: number; token: string };
@@ -33,8 +34,19 @@ async function verBalances(token: string): Promise<GroupBalances> {
   return res.body as GroupBalances;
 }
 
+beforeAll(async () => {
+  db = await createTestDb();
+});
+
+afterAll(async () => {
+  // Si beforeAll falló, db quedó sin asignar: sin el guard, el error de acá
+  // taparía el que explica la causa real.
+  await db?.close();
+});
+
 beforeEach(async () => {
-  app = createApp({ db: createDb(':memory:'), jwtSecret: 'secreto-de-test' });
+  await resetTables(db.pool);
+  app = createApp({ db: db.pool, jwtSecret: 'secreto-de-test' });
   ana = await crearUsuario('ana');
   beto = await crearUsuario('beto');
   carla = await crearUsuario('carla');

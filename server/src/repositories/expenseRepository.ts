@@ -1,4 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite';
+import type { Pool } from 'pg';
 
 export interface ExpenseRow {
   id: number;
@@ -26,77 +26,88 @@ export interface CreateExpenseData {
 }
 
 export class ExpenseRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: Pool) {}
 
   // Gasto y divisiones se insertan en una transacción: un gasto sin sus
-  // splits rompería la invariante suma(splits) = monto.
-  create(data: CreateExpenseData): ExpenseRow {
-    this.db.exec('BEGIN');
+  // splits rompería la invariante suma(splits) = monto. Como en groups, la
+  // transacción necesita un cliente dedicado para que BEGIN, los INSERT y el
+  // COMMIT viajen todos por la misma conexión.
+  async create(data: CreateExpenseData): Promise<ExpenseRow> {
+    const client = await this.db.connect();
     try {
-      const result = this.db
-        .prepare(
-          `INSERT INTO expenses (group_id, paid_by, description, amount_cents, expense_date)
-           VALUES (?, ?, ?, ?, ?)`,
-        )
-        .run(data.groupId, data.paidBy, data.description, data.amountCents, data.expenseDate);
-      const expenseId = Number(result.lastInsertRowid);
-
-      const insertSplit = this.db.prepare(
-        'INSERT INTO expense_splits (expense_id, user_id, amount_cents) VALUES (?, ?, ?)',
+      await client.query('BEGIN');
+      const { rows } = await client.query<ExpenseRow>(
+        `INSERT INTO expenses (group_id, paid_by, description, amount_cents, expense_date)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING *`,
+        [data.groupId, data.paidBy, data.description, data.amountCents, data.expenseDate],
       );
-      for (const split of data.splits) {
-        insertSplit.run(expenseId, split.userId, split.amountCents);
-      }
-      this.db.exec('COMMIT');
-
-      const expense = this.findById(expenseId);
+      const expense = rows[0];
       if (!expense) {
         throw new Error('No se pudo leer el gasto recién creado');
       }
+
+      // Todos los splits en una sola sentencia. Con SQLite un INSERT por
+      // participante no costaba nada; contra una base gestionada cada
+      // consulta es una ida y vuelta por red, y un gasto compartido tiene
+      // tantos splits como miembros del grupo.
+      await client.query(
+        `INSERT INTO expense_splits (expense_id, user_id, amount_cents)
+         SELECT $1::integer, * FROM unnest($2::integer[], $3::integer[])`,
+        [
+          expense.id,
+          data.splits.map((split) => split.userId),
+          data.splits.map((split) => split.amountCents),
+        ],
+      );
+      await client.query('COMMIT');
       return expense;
     } catch (error) {
-      this.db.exec('ROLLBACK');
+      await client.query('ROLLBACK');
       throw error;
+    } finally {
+      client.release();
     }
   }
 
-  findById(id: number): ExpenseRow | undefined {
-    return this.db.prepare('SELECT * FROM expenses WHERE id = ?').get(id) as
-      | ExpenseRow
-      | undefined;
+  async findById(id: number): Promise<ExpenseRow | undefined> {
+    const { rows } = await this.db.query<ExpenseRow>('SELECT * FROM expenses WHERE id = $1', [id]);
+    return rows[0];
   }
 
-  listByGroup(groupId: number): ExpenseRow[] {
-    return this.db
-      .prepare(
-        `SELECT * FROM expenses
-         WHERE group_id = ?
-         ORDER BY expense_date DESC, id DESC`,
-      )
-      .all(groupId) as unknown as ExpenseRow[];
+  async listByGroup(groupId: number): Promise<ExpenseRow[]> {
+    const { rows } = await this.db.query<ExpenseRow>(
+      `SELECT * FROM expenses
+       WHERE group_id = $1
+       ORDER BY expense_date DESC, id DESC`,
+      [groupId],
+    );
+    return rows;
   }
 
   // Todos los splits del grupo en una sola consulta: evita el clásico N+1
   // de pedir los splits gasto por gasto al armar el listado.
-  listSplitsByGroup(groupId: number): ExpenseSplitRow[] {
-    return this.db
-      .prepare(
-        `SELECT es.*
-         FROM expense_splits es
-         JOIN expenses e ON e.id = es.expense_id
-         WHERE e.group_id = ?`,
-      )
-      .all(groupId) as unknown as ExpenseSplitRow[];
+  async listSplitsByGroup(groupId: number): Promise<ExpenseSplitRow[]> {
+    const { rows } = await this.db.query<ExpenseSplitRow>(
+      `SELECT es.*
+       FROM expense_splits es
+       JOIN expenses e ON e.id = es.expense_id
+       WHERE e.group_id = $1`,
+      [groupId],
+    );
+    return rows;
   }
 
-  listSplitsByExpense(expenseId: number): ExpenseSplitRow[] {
-    return this.db
-      .prepare('SELECT * FROM expense_splits WHERE expense_id = ?')
-      .all(expenseId) as unknown as ExpenseSplitRow[];
+  async listSplitsByExpense(expenseId: number): Promise<ExpenseSplitRow[]> {
+    const { rows } = await this.db.query<ExpenseSplitRow>(
+      'SELECT * FROM expense_splits WHERE expense_id = $1',
+      [expenseId],
+    );
+    return rows;
   }
 
-  delete(id: number): void {
+  async delete(id: number): Promise<void> {
     // ON DELETE CASCADE elimina los splits asociados.
-    this.db.prepare('DELETE FROM expenses WHERE id = ?').run(id);
+    await this.db.query('DELETE FROM expenses WHERE id = $1', [id]);
   }
 }

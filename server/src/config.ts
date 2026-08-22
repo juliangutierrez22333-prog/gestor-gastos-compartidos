@@ -15,8 +15,12 @@ function required(name: string): string {
 
 export const config = {
   port: Number(process.env.PORT ?? 3001),
-  databasePath: process.env.DATABASE_PATH ?? 'data/app.db',
+  // Cadena de conexión de Postgres (Neon, Supabase o una instancia local).
+  databaseUrl: required('DATABASE_URL'),
   jwtSecret: required('JWT_SECRET'),
   // Opcional: ruta al build del cliente para servirlo desde Express (prod).
   clientDist: process.env.CLIENT_DIST,
+  // Opcional: clave compartida con el bot de WhatsApp. Sin ella, /api/service
+  // no se monta y la app funciona igual, solo sin bot.
+  serviceApiKey: process.env.SERVICE_API_KEY,
 };

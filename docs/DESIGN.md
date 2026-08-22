@@ -161,3 +161,80 @@ de compilación (Python + build tools) cuando no hay prebuild para la versión d
 integrado ofrece la misma API síncrona de statements preparados, elimina la dependencia y
 habilita las foreign keys por defecto. El trade-off: es más reciente y tiene menos ecosistema
 alrededor, pero para este proyecto la superficie usada (prepare/run/get/all/exec) es idéntica.
+
+**Migración a PostgreSQL (supera la decisión anterior).** SQLite guarda la base en un archivo
+del disco local. En las plataformas de despliegue gratuitas ese disco es efímero: cada redeploy
+borraba todos los datos. La base pasó a PostgreSQL gestionado (Neon o Supabase), que es el
+motivo por el que el driver integrado dejó de servir.
+
+El costo real fue mayor que "cambiar la capa de repositorios". `node:sqlite` expone una API
+**síncrona** y `pg` es **asíncrono**, así que el cambio se propagó por todas las capas: los
+cuatro repositorios, los cinco servicios, los cuatro controladores y el middleware de membresía
+pasaron a `async`. Vale como corrección al README anterior: una arquitectura en capas aísla el
+*dialecto* de SQL, pero no aísla el *modelo de ejecución* del driver.
+
+Detalles que la traducción del esquema obligó a resolver:
+
+- `INTEGER PRIMARY KEY AUTOINCREMENT` → `integer GENERATED ALWAYS AS IDENTITY`, y el
+  `lastInsertRowid` seguido de un `SELECT` se reemplazó por `INSERT ... RETURNING *`.
+- `COLLATE NOCASE` no existe en Postgres. La unicidad case-insensitive del email pasó a un
+  índice único sobre `lower(email)`, y las búsquedas usan `lower()` para poder aprovecharlo.
+- `STRICT` se elimina: Postgres ya es estricto con los tipos.
+- Las marcas de tiempo pasaron a `timestamptz` y las fechas de gasto a `date`. Para no cambiar
+  el formato que la API venía exponiendo, `connection.ts` registra dos type parsers de `pg`:
+  las primeras se serializan como ISO 8601 en UTC y las segundas se dejan como el
+  `YYYY-MM-DD` crudo (convertirlas a `Date` las correría un día según el huso del servidor).
+- Las transacciones ahora toman un **cliente dedicado** del pool. Emitir `BEGIN` sobre el pool
+  sería un error silencioso: cada consulta puede salir por una conexión distinta, así que el
+  `INSERT` quedaría fuera de la transacción y el `ROLLBACK` no lo desharía.
+
+Las migraciones corren al arrancar, serializadas con `pg_advisory_lock` para que dos instancias
+solapadas durante un redeploy no intenten crear las mismas tablas a la vez. El lock se libera
+de forma explícita: `release()` devuelve la conexión al pool sin cerrarla, y un lock de sesión
+sin soltar dejaría bloqueadas para siempre las migraciones de cualquier otra instancia.
+
+**Identidad por teléfono (migración 5).** Hasta acá la identidad era el email y toda cuenta
+tenía contraseña. El bot de WhatsApp suma gente que solo existe como número, así que `email` y
+`password_hash` pasaron a ser nulables y se agregó `phone` con índice único. Dos `CHECK`
+sostienen la invariante: toda fila necesita al menos un identificador (email o teléfono), y
+toda cuenta con email necesita contraseña, porque un login sin hash contra el que comparar
+sería una cuenta imposible de usar.
+
+Estas cuentas cargan gastos y aparecen en los balances, pero no entran a la web: no tienen
+credenciales. La alternativa —registro completo por teléfono, con verificación por SMS— es una
+decisión de producto más grande y quedó fuera. El teléfono **no** se expone en el DTO de
+miembros de grupo: sería filtrarle el número de cada uno al resto del grupo.
+
+Vale notar que la seguridad no baja. Twilio ya verificó que la persona controla ese número,
+que es más de lo que la app verifica hoy de un email: nunca se comprobó que existiera.
+
+**Códigos de invitación (migración 6).** Códigos de 8 caracteres sobre un alfabeto de 32 sin
+`I`, `L`, `O`, `0` ni `1`, porque se dictan por voz o se copian a mano desde un chat. Son 40
+bits de entropía y vencen a los 7 días. Se generan con `randomInt` de `node:crypto` y no con
+`Math.random()`: acá el código es una credencial. Son reutilizables hasta que vencen, que es
+como la gente los usa en la práctica —se comparten en el chat del grupo—, y el control de
+quién entra queda en el vencimiento. La colisión la arbitra el índice único, con reintento.
+
+**Autenticación de servicio.** El bot corre en su propio repo y su propio deploy, así que no
+puede llamar a `ExpenseService.createExpense()` en memoria: tiene que pegarle a la API. Pero
+`POST /api/groups/:id/expenses` exige un JWT de usuario, y el bot actúa en nombre de alguien
+que nunca inició sesión y que ni siquiera tiene contraseña.
+
+La solución es una clave compartida (`SERVICE_API_KEY`) que habilita dos endpoints mínimos:
+`/api/service/link` canjea un código y devuelve la cuenta vinculada, y `/api/service/tokens`
+emite un JWT acotado a un usuario. Con ese token el bot usa **los mismos endpoints que la
+web**, con la misma autorización —incluido el chequeo de membresía— en lugar de tener un
+camino paralelo para guardar gastos. Es lo que evita que la lógica de negocio se duplique
+entre los dos repos.
+
+Detalles que importan: la clave se compara con `timingSafeEqual` y no con `===`, que cortaría
+en el primer byte distinto y la filtraría carácter por carácter midiendo tiempos de respuesta.
+Y si `SERVICE_API_KEY` no está configurada, el router directamente no se monta: sin bot
+desplegado no hay razón para exponer esa superficie, y una variable vacía por descuido no debe
+dejarla abierta.
+
+**Aislamiento de los tests.** Postgres no tiene equivalente al `:memory:` de SQLite, que daba
+una base nueva y gratis por test. El reemplazo es un esquema por archivo de test: se crea al
+empezar, las migraciones arman las tablas adentro y se borra con `DROP SCHEMA ... CASCADE` al
+terminar. Entre test y test alcanza con `TRUNCATE ... RESTART IDENTITY CASCADE`, porque volver
+a correr las migraciones en cada uno serían cuatro transacciones de DDL contra una base remota.

@@ -14,7 +14,9 @@ export interface GroupSummary {
 export interface GroupMember {
   id: number;
   name: string;
-  email: string;
+  // Nulo para quienes se sumaron desde WhatsApp. El teléfono no se expone
+  // acá a propósito: sería filtrarle el número de cada uno al resto del grupo.
+  email: string | null;
   joinedAt: string;
 }
 
@@ -32,43 +34,51 @@ export class GroupService {
     private readonly users: UserRepository,
   ) {}
 
-  createGroup(name: string, creatorId: number): GroupSummary {
-    return toSummary(this.groups.create(name, creatorId));
+  async createGroup(name: string, creatorId: number): Promise<GroupSummary> {
+    return toSummary(await this.groups.create(name, creatorId));
   }
 
-  listGroups(userId: number): GroupSummary[] {
-    return this.groups.listByUser(userId).map(toSummary);
+  async listGroups(userId: number): Promise<GroupSummary[]> {
+    return (await this.groups.listByUser(userId)).map(toSummary);
   }
 
-  getGroupDetail(groupId: number): { group: GroupSummary; members: GroupMember[] } {
-    const group = this.groups.findById(groupId);
+  async getGroupDetail(groupId: number): Promise<{ group: GroupSummary; members: GroupMember[] }> {
+    // Las dos consultas son independientes: en paralelo cuestan una sola ida
+    // y vuelta a la base en lugar de dos encadenadas.
+    const [group, members] = await Promise.all([
+      this.groups.findById(groupId),
+      this.groups.listMembers(groupId),
+    ]);
     if (!group) {
       throw ApiError.notFound('Grupo no encontrado');
     }
-    return { group: toSummary(group), members: this.groups.listMembers(groupId).map(toMember) };
+    return { group: toSummary(group), members: members.map(toMember) };
   }
 
-  addMemberByEmail(groupId: number, email: string): GroupMember[] {
-    const user = this.users.findByEmail(email);
+  async addMemberByEmail(groupId: number, email: string): Promise<GroupMember[]> {
+    const user = await this.users.findByEmail(email);
     if (!user) {
       throw ApiError.notFound('No existe un usuario registrado con ese email');
     }
-    if (this.groups.isMember(groupId, user.id)) {
+    if (await this.groups.isMember(groupId, user.id)) {
       throw ApiError.conflict('Ese usuario ya es miembro del grupo');
     }
-    this.groups.addMember(groupId, user.id);
-    return this.groups.listMembers(groupId).map(toMember);
+    await this.groups.addMember(groupId, user.id);
+    return (await this.groups.listMembers(groupId)).map(toMember);
   }
 
   // Reglas: cualquier miembro puede salir por su cuenta; solo el creador
   // puede eliminar a otros; el creador no puede salir (dejaría el grupo
   // sin responsable — limitación deliberada del alcance actual).
-  removeMember(groupId: number, targetUserId: number, requesterId: number): void {
-    const group = this.groups.findById(groupId);
+  async removeMember(groupId: number, targetUserId: number, requesterId: number): Promise<void> {
+    const [group, isMember] = await Promise.all([
+      this.groups.findById(groupId),
+      this.groups.isMember(groupId, targetUserId),
+    ]);
     if (!group) {
       throw ApiError.notFound('Grupo no encontrado');
     }
-    if (!this.groups.isMember(groupId, targetUserId)) {
+    if (!isMember) {
       throw ApiError.notFound('Ese usuario no es miembro del grupo');
     }
     // Primero permisos del solicitante (403), después reglas sobre el
@@ -80,6 +90,6 @@ export class GroupService {
     if (targetUserId === group.created_by) {
       throw ApiError.badRequest('El creador no puede salir de su propio grupo');
     }
-    this.groups.removeMember(groupId, targetUserId);
+    await this.groups.removeMember(groupId, targetUserId);
   }
 }

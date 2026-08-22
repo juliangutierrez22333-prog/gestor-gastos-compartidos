@@ -170,8 +170,8 @@ export function ExpensesSection({
                   <span className="card-title">{expense.description}</span>
                   <span className="card-meta">
                     {' '}
-                    — pagó {nameOf(expense.paidBy)} el {formatDateOnly(expense.expenseDate)} ·
-                    entre {expense.splits.length}
+                    — pagó {nameOf(expense.paidBy)} el {formatDateOnly(expense.expenseDate)} · entre{' '}
+                    {expense.splits.length}
                   </span>
                 </div>
                 <div className="expense-side">

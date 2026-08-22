@@ -18,13 +18,13 @@ interface BalanceController {
 
 export function createBalanceController(service: BalanceService): BalanceController {
   return {
-    getBalances: (req, res) => {
-      res.json(service.getGroupBalances(groupIdOf(req)));
+    getBalances: async (req, res) => {
+      res.json(await service.getGroupBalances(groupIdOf(req)));
     },
 
-    createSettlement: (req, res) => {
+    createSettlement: async (req, res) => {
       const input = req.body as z.infer<typeof createSettlementSchema>;
-      const settlement = service.createSettlement(
+      const settlement = await service.createSettlement(
         groupIdOf(req),
         authenticatedUserId(req),
         input,
@@ -32,8 +32,8 @@ export function createBalanceController(service: BalanceService): BalanceControl
       res.status(201).json({ settlement });
     },
 
-    listSettlements: (req, res) => {
-      res.json({ settlements: service.listSettlements(groupIdOf(req)) });
+    listSettlements: async (req, res) => {
+      res.json({ settlements: await service.listSettlements(groupIdOf(req)) });
     },
   };
 }

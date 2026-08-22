@@ -23,29 +23,29 @@ interface GroupController {
 
 export function createGroupController(service: GroupService): GroupController {
   return {
-    create: (req, res) => {
+    create: async (req, res) => {
       const { name } = req.body as z.infer<typeof createGroupSchema>;
-      const group = service.createGroup(name, authenticatedUserId(req));
+      const group = await service.createGroup(name, authenticatedUserId(req));
       res.status(201).json({ group });
     },
 
-    list: (req, res) => {
-      res.json({ groups: service.listGroups(authenticatedUserId(req)) });
+    list: async (req, res) => {
+      res.json({ groups: await service.listGroups(authenticatedUserId(req)) });
     },
 
-    detail: (req, res) => {
-      res.json(service.getGroupDetail(groupIdOf(req)));
+    detail: async (req, res) => {
+      res.json(await service.getGroupDetail(groupIdOf(req)));
     },
 
-    addMember: (req, res) => {
+    addMember: async (req, res) => {
       const { email } = req.body as z.infer<typeof addMemberSchema>;
-      const members = service.addMemberByEmail(groupIdOf(req), email);
+      const members = await service.addMemberByEmail(groupIdOf(req), email);
       res.status(201).json({ members });
     },
 
-    removeMember: (req, res) => {
+    removeMember: async (req, res) => {
       const targetUserId = parseIdParam(req.params.userId, 'El id de usuario');
-      service.removeMember(groupIdOf(req), targetUserId, authenticatedUserId(req));
+      await service.removeMember(groupIdOf(req), targetUserId, authenticatedUserId(req));
       res.status(204).end();
     },
   };

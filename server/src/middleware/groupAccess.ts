@@ -27,10 +27,10 @@ export function parseIdParam(value: string | string[] | undefined, label: string
 // existe. Para quien no pertenece, "no existe" y "no tenés acceso" deben
 // ser indistinguibles (mismo criterio que usa GitHub con los repos privados).
 export function requireGroupMember(groups: GroupRepository): RequestHandler {
-  return (req, _res, next) => {
+  return async (req, _res, next) => {
     const groupId = parseIdParam(req.params.id, 'El id de grupo');
     const userId = authenticatedUserId(req);
-    if (!groups.isMember(groupId, userId)) {
+    if (!(await groups.isMember(groupId, userId))) {
       throw ApiError.notFound('Grupo no encontrado');
     }
     req.groupId = groupId;
